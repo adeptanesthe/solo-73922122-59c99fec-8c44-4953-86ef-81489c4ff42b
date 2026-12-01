@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>旧 NFT 离线兑换 · 流水页</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+  <h1>旧 NFT 升级版兑换（离线）</h1>
+  <nav>
+    <a href="/">兑换页</a>
+    <a href="/transfer">转让页</a>
+    <a href="/flow" class="active">流水页（翻页快照冻结）</a>
+  </nav>
+</header>
+
+<main>
+  <section class="card">
+    <h2>事件流水（分页）</h2>
+    <p class="muted">
+      首次打开即冻结当时的记录范围与每条记录的有效状态：本次浏览期间翻页始终沿用该快照，
+      即使中途在其他页发生转让或撤回，这里看到的内容和“有效/失效”标记都不变；
+      重新打开本页（或点下方按钮）才会按最新账面重建快照。浏览期间转让与兑换仍可正常入账。
+    </p>
+    <div class="row">
+      <div style="flex:0 0 auto; align-self:flex-end;">
+        <button id="btn-reopen" class="secondary">重新打开（按最新账面重建快照）</button>
+      </div>
+      <div style="flex:0 0 auto; align-self:flex-end;">
+        <button id="btn-next" class="secondary">下一页</button>
+      </div>
+    </div>
+    <div id="snap-info" class="muted" style="margin-top:10px;"></div>
+    <div id="flow" style="margin-top:10px;"></div>
+  </section>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+
+async function api(path) {
+  const res = await fetch(path, { headers: { "Content-Type": "application/json" } });
+  return { ok: res.ok, data: await res.json().catch(() => ({})) };
+}
+
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, (c) => (
+    { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]
+  ));
+}
+
+const TYPE_LABEL = {
+  MINT_SEED: "种子入账",
+  TRANSFER: "转让",
+  BURN: "销毁旧件",
+  MINT_UPGRADED: "铸造升级件",
+  RETURN_OLD: "退回旧件（撤回）",
+  RECALL: "撤下升级件（撤回）",
+};
+
+// 本次浏览的快照状态：只在首次打开/重新打开时变化，翻页沿用
+let snapshotId = null;
+let nextAfter = 0;
+let hasMore = false;
+
+function render(events, data) {
+  $("snap-info").innerHTML =
+    `快照 <span class="mono">${esc(data.snapshot_id)}</span> · 冻结到流水 #${data.last_event_id}` +
+    ` · 每页 ${data.page_size} 条` +
+    (hasMore ? ' · <span class="warn">还有下一页</span>' : ' · 已到快照末尾');
+  if (!events.length) {
+    $("flow").innerHTML = '<p class="muted">快照范围内没有流水。</p>';
+    return;
+  }
+  const rows = events.map((e) =>
+    `<tr>
+       <td class="mono">${e.id}</td>
+       <td>${esc(TYPE_LABEL[e.event_type] || e.event_type)}</td>
+       <td class="mono">${e.token_id === null ? "" : "#" + e.token_id}</td>
+       <td class="mono">${esc(JSON.stringify(e.detail))}</td>
+       <td>${esc(e.created_at || "")}</td>
+       <td>${e.valid
+         ? '<span class="badge good">有效</span>'
+         : '<span class="badge bad">失效</span>'}
+           <div class="muted">${esc(e.validity_note || "")}</div></td>
+     </tr>`
+  ).join("");
+  $("flow").innerHTML =
+    "<table><thead><tr><th>#</th><th>类型</th><th>编号</th><th>明细</th><th>时间</th><th>快照时有效状态</th></tr></thead><tbody>"
+    + rows + "</tbody></table>";
+}
+
+async function loadFirst() {
+  // 不带 snapshot_id：服务端新建快照（仅一行写入），看到的是此刻最新账面
+  snapshotId = null;
+  nextAfter = 0;
+  const { ok, data } = await api("/api/flow");
+  if (!ok) {
+    $("flow").innerHTML = `<span class="badge bad">${esc(data.error || "ERROR")}</span> <span class="err">${esc(data.message || "")}</span>`;
+    return;
+  }
+  snapshotId = data.snapshot_id;
+  nextAfter = data.next_after;
+  hasMore = data.has_more;
+  render(data.events, data);
+}
+
+async function loadNext() {
+  if (!snapshotId) return;
+  const { ok, data } = await api(
+    "/api/flow?snapshot_id=" + encodeURIComponent(snapshotId) +
+    "&after=" + encodeURIComponent(nextAfter)
+  );
+  if (!ok) {
+    $("flow").innerHTML = `<span class="badge bad">${esc(data.error || "ERROR")}</span> <span class="err">${esc(data.message || "")}</span>`;
+    return;
+  }
+  nextAfter = data.next_after;
+  hasMore = data.has_more;
+  render(data.events, data);
+}
+
+$("btn-reopen").addEventListener("click", loadFirst);
+$("btn-next").addEventListener("click", loadNext);
+loadFirst();
+</script>
+</body>
+</html>

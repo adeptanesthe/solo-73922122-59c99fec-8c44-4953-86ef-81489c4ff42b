@@ -12,6 +12,7 @@
   <nav>
     <a href="/">兑换页</a>
     <a href="/transfer" class="active">转让页（试算期间仍可用）</a>
+    <a href="/flow">流水页（翻页快照冻结）</a>
   </nav>
 </header>
 
@@ -35,11 +36,11 @@
   </section>
 
   <section class="card">
-    <h2>2. 转让旧件</h2>
+    <h2>2. 转让（旧件或升级件）</h2>
     <div class="row">
       <div>
-        <label for="token-id">旧件唯一编号</label>
-        <input id="token-id" type="number" placeholder="例如 3">
+        <label for="token-id">NFT 唯一编号</label>
+        <input id="token-id" type="number" placeholder="例如 3 或升级件编号 16">
       </div>
       <div>
         <label for="to-address">转入地址</label>
@@ -50,7 +51,7 @@
       </div>
     </div>
     <p class="muted">提示：清单内旧件一旦转出（哪怕再转回），兑换页的待办单即作废，需要重新试算；
-      清单外旧件转手不影响待办单。</p>
+      清单外旧件转手不影响待办单。升级件被撤回后禁止再转让（接口返回 TOKEN_REVOKED）。</p>
     <div id="transfer-result" class="result"></div>
   </section>
 </main>
@@ -74,14 +75,21 @@ function esc(s) {
 
 async function refresh() {
   const address = $("address").value;
-  const { data } = await api("/api/tokens?address=" + encodeURIComponent(address));
-  const tokens = data.tokens || [];
+  // 拉全量后按地址过滤：升级件也要能在转让页转手，撤回状态需要可见
+  const { data } = await api("/api/tokens");
+  const tokens = (data.tokens || []).filter(
+    (t) => t.owner === address && !t.burned
+  );
   $("holdings").innerHTML = tokens.length
-    ? "<table><thead><tr><th>编号</th><th>系列</th><th>保留分</th><th>持有人</th></tr></thead><tbody>" +
+    ? "<table><thead><tr><th>编号</th><th>类型</th><th>系列</th><th>保留分</th><th>持有人</th><th>状态</th></tr></thead><tbody>" +
       tokens.map((t) =>
-        `<tr><td class="mono">${t.token_id}</td><td>${esc(t.series)}</td><td>${t.retain_score}</td><td>${esc(t.owner)}</td></tr>`
+        `<tr><td class="mono">${t.token_id}</td>` +
+        `<td>${t.kind === "UPGRADED" ? "升级件" : "旧件"}</td>` +
+        `<td>${esc(t.series)}</td><td>${t.retain_score === null ? "" : t.retain_score}</td>` +
+        `<td>${esc(t.owner)}</td>` +
+        `<td>${t.revoked ? '<span class="badge bad">已撤回·禁转</span>' : '<span class="badge good">可转让</span>'}</td></tr>`
       ).join("") + "</tbody></table>"
-    : '<p class="muted">该地址没有未销毁旧件。</p>';
+    : '<p class="muted">该地址名下当前没有未销毁的 NFT。</p>';
 }
 
 $("btn-refresh").addEventListener("click", refresh);

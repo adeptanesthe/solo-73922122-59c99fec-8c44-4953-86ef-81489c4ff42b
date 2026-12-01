@@ -12,6 +12,7 @@
   <nav>
     <a href="/" class="active">兑换页</a>
     <a href="/transfer">转让页（试算期间仍可用）</a>
+    <a href="/flow">流水页（翻页快照冻结）</a>
   </nav>
 </header>
 
@@ -45,6 +46,27 @@
       <button id="btn-confirm" disabled>确认兑换（销毁清单旧件并铸造升级版）</button>
     </div>
     <div id="confirm-result" class="result" style="margin-top:12px;"></div>
+  </section>
+
+  <section class="card">
+    <h2>4. 撤回已办兑换单（链重组冲账）</h2>
+    <p class="muted">
+      适用场景：升级件已经转手后，才发现原铸造交易因链重组被撤下。输入已办兑换单号后，
+      系统在同一事务内把清单旧件按原编号退回原地址，并撤下对应升级件。
+      升级件撤回前已入账的转让逐笔保留但全部失效，撤回后该升级件拒绝再转让；
+      撤回前选中这些旧件的待确认单仍不可办。任一步失败则账面照旧。
+      撤回的写入量固定（每枚旧件一条退回流水 + 一条撤回流水），与升级件转手次数无关。
+    </p>
+    <div class="row">
+      <div>
+        <label for="revoke-order-id">已办兑换单号（order_id）</label>
+        <input id="revoke-order-id" type="text" placeholder="粘贴确认入账时返回的订单号">
+      </div>
+      <div style="flex:0 0 auto; align-self:flex-end;">
+        <button id="btn-revoke" class="danger">撤回该兑换单</button>
+      </div>
+    </div>
+    <div id="revoke-result" class="result" style="margin-top:12px;"></div>
   </section>
 </main>
 
@@ -153,6 +175,14 @@ $("btn-confirm").addEventListener("click", async () => {
       );
       return;
     }
+    if (data.status === "REVOKED") {
+      // 重启后重送已撤回单的确认：仍显示已撤回与原升级编号，不再次入账
+      $("confirm-result").innerHTML =
+        `<span class="badge bad">已撤回</span> ` +
+        `原升级编号 <b class="mono">#${esc(data.revoked_token_id)}</b> 已撤下，` +
+        `原确认不可再入账。<div class="muted">${esc(data.message || "")}</div>`;
+      return;
+    }
     $("confirm-result").innerHTML =
       `<span class="badge good">${data.replayed ? "已办单·原结果" : "入账成功"}</span>` +
       ` 升级版新编号 <b class="mono ok">#${data.new_token_id}</b>` +
@@ -163,6 +193,38 @@ $("btn-confirm").addEventListener("click", async () => {
     await refreshHoldings();
   } finally {
     $("btn-confirm").disabled = false;
+  }
+});
+
+$("btn-revoke").addEventListener("click", async () => {
+  const order_id = $("revoke-order-id").value.trim();
+  if (!order_id) {
+    $("revoke-result").innerHTML = '<span class="err">请输入已办兑换单号。</span>';
+    return;
+  }
+  $("btn-revoke").disabled = true;
+  try {
+    const { ok, data } = await api("/api/revoke", {
+      method: "POST",
+      body: JSON.stringify({ order_id }),
+    });
+    if (!ok) {
+      $("revoke-result").innerHTML =
+        `<span class="badge bad">${esc(data.error || "ERROR")}</span> ` +
+        `<span class="err">${esc(data.message || "")}</span>`;
+      return;
+    }
+    $("revoke-result").innerHTML =
+      `<span class="badge ${data.replayed ? "warn" : "good"}">` +
+      `${data.replayed ? "已撤回·重送" : "撤回入账成功"}</span>` +
+      ` 订单 <span class="mono">${esc(data.order_id)}</span>` +
+      ` · 退回旧件 <span class="mono">${esc(JSON.stringify(data.returned_token_ids || []))}</span>` +
+      ` 至 <span class="mono">${esc(data.address || "")}</span>（原编号不变）` +
+      ` · 撤下升级件 <b class="mono err">#${esc(data.revoked_token_id)}</b>` +
+      `<div class="muted">${esc(data.message || "")}</div>`;
+    await refreshHoldings();
+  } finally {
+    $("btn-revoke").disabled = false;
   }
 });
 
